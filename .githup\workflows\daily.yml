@@ -5,9 +5,13 @@ on:
     - cron: '0 6 * * *'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   post-dua:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -18,10 +22,18 @@ jobs:
           python-version: '3.11'
 
       - name: Install dependencies
-        run: pip install requests google-genai
+        run: pip install requests
 
-      - name: Run Dua Poster
+      - name: Generate and publish dua
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           AMPOST_API_KEY: ${{ secrets.AMPOST_API_KEY }}
         run: python post_dua.py
+
+      - name: Save dua archive
+        run: |
+          git config user.name "Dua Auto Bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add duas.json
+          git diff --cached --quiet || git commit -m "Update dua archive"
+          git push
