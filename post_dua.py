@@ -1,11 +1,14 @@
 import os
 import json
+import time
 import hashlib
 import datetime
 import uuid
 import requests
+
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
 
 GEMINI_KEY = os.environ["GEMINI_API_KEY"]
 AMPOST_KEY = os.environ["AMPOST_API_KEY"]
@@ -22,10 +25,12 @@ def load_archive():
             )
         except Exception:
             pass
+
     return []
 
 
 def generate_dua(previous):
+
     recent = "\n".join(
         "- " + x["text"] for x in previous[-100:]
     )
@@ -55,40 +60,80 @@ def generate_dua(previous):
 
     url = (
         "https://generativelanguage.googleapis.com/"
-        "v1beta/models/gemini-3.5-flash:generateContent"
+        "v1beta/models/gemini-3.5-flash-lite:generateContent"
     )
 
-    response = requests.post(
-        url,
-        params={"key": GEMINI_KEY},
-        json={
-            "contents": [
-                {"parts": [{"text": prompt}]}
-            ],
-            "generationConfig": {
-                "temperature": 0.9,
-                "maxOutputTokens": 180
-            }
-        },
-        timeout=60
+    for attempt in range(5):
+
+        response = requests.post(
+            url,
+            params={"key": GEMINI_KEY},
+            json={
+                "contents": [
+                    {"parts": [{"text": prompt}]}
+                ],
+                "generationConfig": {
+                    "temperature": 0.9,
+                    "maxOutputTokens": 180
+                }
+            },
+            timeout=60
+        )
+
+        if response.status_code in (
+            429, 500, 502, 503, 504
+        ):
+            if attempt < 4:
+                wait = 2 ** (attempt + 1)
+
+                print(
+                    f"Gemini unavailable. "
+                    f"Retrying in {wait} seconds..."
+                )
+
+                time.sleep(wait)
+                continue
+
+        response.raise_for_status()
+
+        data = response.json()
+
+        candidates = data.get("candidates", [])
+
+        if not candidates:
+            raise RuntimeError(
+                f"Gemini returned no candidates: {data}"
+            )
+
+        parts = candidates[0].get(
+            "content", {}
+        ).get("parts", [])
+
+        if not parts or "text" not in parts[0]:
+            raise RuntimeError(
+                "Gemini returned no text."
+            )
+
+        text = (
+            parts[0]["text"]
+            .strip()
+            .strip('"')
+        )
+
+        if not text or len(text) >= 240:
+            raise ValueError(
+                "Generated text is empty or too long."
+            )
+
+        return text
+
+    raise RuntimeError(
+        "Gemini failed after 5 attempts."
     )
-
-    response.raise_for_status()
-    data = response.json()
-
-    text = (
-        data["candidates"][0]["content"]["parts"][0]["text"]
-        .strip()
-        .strip('"')
-    )
-
-    if not text or len(text) > 280:
-        raise ValueError("Generated text is empty or too long")
-
-    return text
 
 
 def post_to_x(text):
+
     url = "https://api.ampost.io/api/posts"
 
     response = requests.post(
@@ -109,29 +154,39 @@ def post_to_x(text):
     )
 
     response.raise_for_status()
+
     return response.json()
 
 
 def main():
+
     now = datetime.datetime.now(TZ)
 
-    # نشر يومًا بعد يوم لتقليل استهلاك حد الخطة المجانية
+    # النشر يومًا بعد يوم
     if now.day % 2 == 0:
-        print("Skipping even calendar date:", now.date())
+        print(
+            "Skipping even calendar date:",
+            now.date()
+        )
         return
 
     archive = load_archive()
 
     text = generate_dua(archive)
+
     normalized = " ".join(text.split())
 
     digest = hashlib.sha256(
         normalized.encode("utf-8")
     ).hexdigest()
 
-    if any(x.get("hash") == digest for x in archive):
+    if any(
+        x.get("hash") == digest
+        for x in archive
+    ):
         raise RuntimeError(
-            "Exact duplicate detected. Refusing to publish."
+            "Exact duplicate detected. "
+            "Refusing to publish."
         )
 
     result = post_to_x(text)
@@ -144,7 +199,11 @@ def main():
     })
 
     ARCHIVE.write_text(
-        json.dumps(archive, ensure_ascii=False, indent=2),
+        json.dumps(
+            archive,
+            ensure_ascii=False,
+            indent=2
+        ),
         encoding="utf-8"
     )
 
