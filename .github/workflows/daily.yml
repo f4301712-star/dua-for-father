@@ -1,0 +1,42 @@
+name: Generate and publish a dua
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependency
+        run: pip install requests
+
+      - name: Generate and publish
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          AMPOST_API_KEY: ${{ secrets.AMPOST_API_KEY }}
+        run: python post_dua.py
+
+      - name: Save published-dua archive
+        run: |
+          if git diff --quiet -- duas.json; then
+            echo "No new archive entries."
+          else
+            git config user.name "dua-auto-bot"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add duas.json
+            git commit -m "Update dua archive"
+            git push
+          fi
